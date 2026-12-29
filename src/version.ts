@@ -1,3 +1,5 @@
+import { VERSION } from "./generated/version.js";
+
 export const NAME = "immich-mcp";
-export const VERSION = "0.1.0";
+export { VERSION };
 export const SERVER_INFO = { name: NAME, version: VERSION };

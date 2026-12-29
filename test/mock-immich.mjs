@@ -27,6 +27,17 @@ export function createMockImmich() {
 
       const route = `${req.method} ${req.url?.split("?")[0]}`;
 
+      if (
+        route === "DELETE /api/assets" ||
+        route === "DELETE /api/albums/album-1" ||
+        route === "DELETE /api/tags/tag-1" ||
+        route === "DELETE /api/tags/tag-1/assets"
+      ) {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
       if (req.method === "GET" && req.url?.split("?")[0] === "/api/assets/asset-1/original") {
         res.writeHead(200, { "content-type": "application/octet-stream" });
         res.end(Buffer.from("BINARY-IMAGE-DATA"));
@@ -52,6 +63,24 @@ export function createMockImmich() {
           return json(200, { id: "album-1", albumName: "Mock Album", assets: [], albumUsers: [] });
         case "POST /api/albums":
           return json(201, { id: "album-new", albumName: body?.albumName, assetCount: 0 });
+        case "POST /api/jobs": {
+          const payload = { id: "job-1", name: body?.name };
+          if (body?.name === "backup-database") {
+            setTimeout(() => json(201, payload), 400);
+            return;
+          }
+          return json(201, payload);
+        }
+        case "POST /api/shared-links":
+          return json(201, {
+            id: "link-1",
+            key: "share-key-123",
+            type: body?.type ?? "ALBUM",
+            allowUpload: body?.allowUpload === true,
+            allowDownload: body?.allowDownload === true,
+            expiresAt: body?.expiresAt,
+            album: { id: body?.albumId },
+          });
         case "POST /api/assets":
           return json(201, { id: "asset-uploaded", status: "created" });
         case "GET /api/people":

@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import test, { after, before } from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createMockImmich } from "./mock-immich.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -51,7 +51,8 @@ after(async () => {
 
 test("exposes every operation as a tool", async () => {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 276);
+  // 276 generated operations + the built-in immich_upload_authorize helper.
+  assert.equal(tools.length, 277);
   const names = new Set(tools.map((tool) => tool.name));
   for (const expected of [
     "immich_ping_server",
@@ -60,6 +61,7 @@ test("exposes every operation as a tool", async () => {
     "immich_upload_asset",
     "immich_get_all_albums",
     "immich_delete_assets",
+    "immich_upload_authorize",
   ]) {
     assert.ok(names.has(expected), `missing tool ${expected}`);
   }
@@ -172,4 +174,116 @@ test("uploads a local file as multipart", async () => {
   assert.match(post.headers["content-type"], /multipart\/form-data/);
   assert.match(String(post.body), /hello-upload-bytes/);
   assert.match(String(post.body), /upload-source\.jpg/);
+});
+
+test("refuses destructive operations without confirm: true", async () => {
+  mock.requests.length = 0;
+  const result = await client.callTool({ name: "immich_delete_assets", arguments: { ids: ["asset-1"] } });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /confirm: true/);
+  assert.ok(
+    !mock.requests.some((request) => request.method === "DELETE"),
+    "no DELETE request should reach Immich",
+  );
+});
+
+test("confirm: true lets a destructive operation through and is not sent to Immich", async () => {
+  mock.requests.length = 0;
+  const result = await client.callTool({
+    name: "immich_delete_assets",
+    arguments: { ids: ["asset-1"], confirm: true },
+  });
+  assert.equal(result.isError, undefined);
+  const del = mock.requests.find((request) => request.method === "DELETE" && request.url === "/api/assets");
+  assert.ok(del, "expected DELETE /api/assets");
+  assert.deepEqual(del.body, { ids: ["asset-1"] });
+});
+
+test("dryRun previews a destructive operation without calling Immich", async () => {
+  mock.requests.length = 0;
+  const result = await client.callTool({
+    name: "immich_delete_assets",
+    arguments: { ids: ["asset-1", "asset-2"], dryRun: true },
+  });
+  assert.equal(result.isError, undefined);
+  assert.match(result.content[0].text, /Dry run/);
+  assert.match(result.content[0].text, /asset-1, asset-2/);
+  assert.ok(
+    !mock.requests.some((request) => request.method === "DELETE"),
+    "dryRun must not send any request to Immich",
+  );
+});
+
+test("dryRun previews album deletion without confirm", async () => {
+  mock.requests.length = 0;
+  const result = await client.callTool({
+    name: "immich_delete_album",
+    arguments: { id: "album-1", dryRun: true },
+  });
+  assert.equal(result.isError, undefined);
+  assert.match(result.content[0].text, /Dry run/);
+  assert.match(result.content[0].text, /album-1/);
+  assert.ok(!mock.requests.some((request) => request.method === "DELETE"));
+});
+
+test("non-destructive mutations do not require confirm", async () => {
+  const result = await client.callTool({
+    name: "immich_create_album",
+    arguments: { albumName: "No Confirm Needed" },
+  });
+  assert.equal(result.isError, undefined);
+});
+
+test("immich_upload_authorize reuses an existing album and mints an upload-only link", async () => {
+  mock.requests.length = 0;
+  const result = await client.callTool({
+    name: "immich_upload_authorize",
+    arguments: { albumName: "Mock Album", ttlMinutes: 30 },
+  });
+  assert.equal(result.isError, undefined);
+  const payload = JSON.parse(result.content[0].text);
+
+  assert.equal(payload.ok, true);
+  assert.equal(payload.album_id, "album-1");
+  assert.equal(payload.album_name, "Mock Album");
+  assert.equal(payload.share_key, "share-key-123");
+  assert.equal(payload.upload_url, `${baseUrl}/assets?key=share-key-123`);
+  assert.ok(payload.expires_at);
+  assert.match(payload.curl_recipe, /assetData=@/);
+  assert.match(payload.curl_recipe, /key=share-key-123/);
+
+  assert.ok(!mock.requests.some((request) => request.method === "POST" && request.url === "/api/albums"));
+  const link = mock.requests.find((request) => request.method === "POST" && request.url === "/api/shared-links");
+  assert.ok(link, "expected POST /api/shared-links");
+  assert.equal(link.body.type, "ALBUM");
+  assert.equal(link.body.albumId, "album-1");
+  assert.equal(link.body.allowUpload, true);
+  assert.equal(link.body.allowDownload, false);
+  assert.equal(link.body.showMetadata, false);
+  assert.ok(link.body.expiresAt, "expected an expiresAt timestamp");
+});
+
+test("immich_upload_authorize creates the album when the name does not exist", async () => {
+  mock.requests.length = 0;
+  const result = await client.callTool({
+    name: "immich_upload_authorize",
+    arguments: { albumName: "Brand New Album" },
+  });
+  assert.equal(result.isError, undefined);
+  const payload = JSON.parse(result.content[0].text);
+  assert.equal(payload.album_id, "album-new");
+  assert.equal(payload.album_name, "Brand New Album");
+
+  const created = mock.requests.find((request) => request.method === "POST" && request.url === "/api/albums");
+  assert.ok(created, "expected POST /api/albums");
+  assert.equal(created.body.albumName, "Brand New Album");
+  const link = mock.requests.find((request) => request.method === "POST" && request.url === "/api/shared-links");
+  assert.ok(link, "expected POST /api/shared-links");
+  assert.equal(link.body.albumId, "album-new");
+});
+
+test("immich_upload_authorize requires an album", async () => {
+  const result = await client.callTool({ name: "immich_upload_authorize", arguments: {} });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /albumName/);
 });

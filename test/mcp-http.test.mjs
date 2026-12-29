@@ -4,8 +4,7 @@ import { createServer as createNetServer } from "node:net";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, before } from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createMockImmich } from "./mock-immich.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -79,7 +78,8 @@ after(async () => {
 
 test("serves MCP over streamable HTTP", async () => {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 276);
+  // 276 generated operations + the built-in immich_upload_authorize helper.
+  assert.equal(tools.length, 277);
 });
 
 test("calls tools over HTTP", async () => {

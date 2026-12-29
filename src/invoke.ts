@@ -5,6 +5,7 @@ import { isHttpError } from "@immich/sdk";
 import type { AppConfig } from "./config.js";
 import { sdk } from "./immich.js";
 import { logger } from "./logger.js";
+import { dryRunPreview, dryRunSupported, needsConfirm } from "./safety.js";
 import type { ToolDefinition } from "./tools.js";
 
 export interface ToolResult {
@@ -39,7 +40,7 @@ const MIME_BY_EXTENSION: Record<string, string> = {
   ".sql": "application/sql",
 };
 
-function mimeTypeForFile(name: string): string {
+export function mimeTypeForFile(name: string): string {
   return MIME_BY_EXTENSION[extname(name).toLowerCase()] ?? "application/octet-stream";
 }
 
@@ -48,7 +49,7 @@ function extensionForMime(mime: string): string {
   return found ? found[0] : "";
 }
 
-function truncate(text: string, max: number): string {
+export function truncate(text: string, max: number): string {
   if (text.length <= max) return text;
   const remaining = text.length - max;
   return `${text.slice(0, max)}\n\n... [truncated: ${remaining} more characters of ${text.length} total]`;
@@ -78,7 +79,7 @@ async function toUploadFile(value: string): Promise<File> {
   return new FileCtor([buffer], name, { type: mimeTypeForFile(name) });
 }
 
-async function buildSdkArgs(
+export async function buildSdkArgs(
   tool: ToolDefinition,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
@@ -150,12 +151,49 @@ async function saveBlob(
   return `${buffer.length} bytes written to ${path}${blob.type ? ` (${blob.type})` : ""}`;
 }
 
+/**
+ * Runs the synchronous safety checks (dryRun preview / confirm gate) without
+ * calling Immich. Returns a tool result when the call must not be executed
+ * (preview or refusal), or undefined when it may proceed.
+ */
+export function preflightOperation(
+  tool: ToolDefinition,
+  args: Record<string, unknown>,
+  config: AppConfig,
+): ToolResult | undefined {
+  const { operation } = tool;
+
+  if (args.dryRun === true) {
+    const preview = dryRunPreview(operation.operationId, args);
+    if (preview) {
+      logger.debug(`Dry run for ${operation.operationId}`);
+      return textResult(preview);
+    }
+  }
+
+  if (needsConfirm(operation, config.confirmMode) && args.confirm !== true) {
+    const hint = dryRunSupported(operation.operationId)
+      ? " Use dryRun: true to preview the effect without changing anything."
+      : "";
+    return errorResult(
+      `Refused: ${operation.toolName} (${operation.method} ${operation.path}) modifies Immich data. ` +
+        `Re-run with confirm: true to execute.${hint}`,
+    );
+  }
+
+  return undefined;
+}
+
 export async function invokeOperation(
   tool: ToolDefinition,
   args: Record<string, unknown>,
   config: AppConfig,
 ): Promise<ToolResult> {
   const { operation } = tool;
+
+  const preflight = preflightOperation(tool, args, config);
+  if (preflight) return preflight;
+
   const fn = (sdk as unknown as Record<string, (...input: unknown[]) => Promise<unknown>>)[
     operation.operationId
   ];
@@ -194,7 +232,7 @@ export async function invokeOperation(
   }
 }
 
-function formatError(error: unknown, operationId: string): string {
+export function formatError(error: unknown, operationId: string): string {
   if (isHttpError(error)) {
     const data = error.data as { message?: string; error?: string; statusCode?: number; errors?: unknown } | undefined;
     const parts = [`Immich API error while calling ${operationId}: HTTP ${error.status}`];
