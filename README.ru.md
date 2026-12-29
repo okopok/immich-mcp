@@ -76,6 +76,7 @@ npm run build
 | Переменная | Обязательна | По умолчанию | Описание |
 | --- | --- | --- | --- |
 | `IMMICH_BASE_URL` | да | — | Базовый URL API Immich, например `http://localhost:2283/api`. `/api` добавляется автоматически, если его нет. |
+| `IMMICH_PUBLIC_URL` | нет | `IMMICH_BASE_URL` | Базовый URL Immich, доступный пользователям/клиентам, например `http://192.168.1.94:2283`. Используется для ссылок пользователю (страница ассета `<url>/photos/<assetId>`, объявляется в `instructions` сервера) и для `upload_url`/`curl_recipe` из `immich_upload_authorize`. `/api` добавляется автоматически, если его нет; сами запросы к API идут через `IMMICH_BASE_URL`. |
 | `IMMICH_API_KEY` | одно из | — | API-ключ Immich. |
 | `IMMICH_ACCESS_TOKEN` | одно из | — | Bearer access-токен (используется, если не задан API-ключ). |
 | `IMMICH_HEADERS` | нет | `{}` | Дополнительные JSON-заголовки, отправляемые с каждым запросом. |
@@ -279,7 +280,11 @@ MCP-клиент (запущенный на машине пользовател�
 ```
 
 Краткая структура ответа: JSON с share key, сроком действия и готовой командой `curl`, которая
-отправляет каждый локальный файл на `upload_url` с multipart-полями выше.
+отправляет каждый локальный файл на `upload_url` с multipart-полями выше. `upload_url` и
+`curl_recipe` строятся из `IMMICH_PUBLIC_URL` (иначе из `IMMICH_BASE_URL`), чтобы удалённые клиенты
+получали доступный хост, а не `127.0.0.1`. `instructions` сервера также объявляют формат ссылки
+на страницу ассета `<IMMICH_PUBLIC_URL>/photos/<assetId>`, а скил `immich-photo-search` велит
+модели использовать именно его.
 
 ### Skills over MCP (SEP-2640)
 

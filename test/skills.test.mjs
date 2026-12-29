@@ -172,7 +172,9 @@ test("IMMICH_MCP_SKILLS=0 disables the extension", async () => {
   try {
     const capabilities = client.getServerCapabilities();
     assert.equal(capabilities?.extensions?.["io.modelcontextprotocol/skills"], undefined);
-    assert.equal(client.getInstructions(), undefined);
+    const instructions = client.getInstructions() ?? "";
+    assert.doesNotMatch(instructions, /skills\/list/);
+    assert.match(instructions, /photos\/<assetId>/);
     assert.equal(new SkillsClient(client).supported, false);
     const { tools } = await client.listTools();
     assert.equal(tools.length, 277);

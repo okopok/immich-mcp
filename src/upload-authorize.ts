@@ -141,7 +141,7 @@ export function registerUploadAuthorizeTool(server: McpServer, config: AppConfig
           throw new Error("Immich did not return a shared-link key");
         }
         const linkExpiresAt = typeof link.expiresAt === "string" ? link.expiresAt : expiresAt;
-        const uploadUrl = `${config.baseUrl}/assets?key=${encodeURIComponent(shareKey)}`;
+        const uploadUrl = `${config.publicUrls.api}/assets?key=${encodeURIComponent(shareKey)}`;
 
         const payload = {
           ok: true,

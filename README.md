@@ -72,6 +72,7 @@ All configuration is via environment variables:
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
 | `IMMICH_BASE_URL` | yes | — | Immich API base URL, e.g. `http://localhost:2283/api`. `/api` is appended automatically if missing. |
+| `IMMICH_PUBLIC_URL` | no | `IMMICH_BASE_URL` | Immich base URL as reachable by users/clients, e.g. `http://192.168.1.94:2283`. Used for user-facing links (asset pages `<url>/photos/<assetId>`, announced in the server `instructions`) and for the `upload_url`/`curl_recipe` returned by `immich_upload_authorize`. `/api` is appended automatically if missing; API calls from the server still use `IMMICH_BASE_URL`. |
 | `IMMICH_API_KEY` | one of | — | Immich API key. |
 | `IMMICH_ACCESS_TOKEN` | one of | — | Bearer access token (used if no API key is set). |
 | `IMMICH_HEADERS` | no | `{}` | Extra JSON headers sent with every request. |
@@ -271,7 +272,11 @@ work for small files.
 ```
 
 The returned recipe outline is JSON with the share key, expiry, and a ready-to-run `curl` command
-that posts each local file to `upload_url` with the multipart fields above.
+that posts each local file to `upload_url` with the multipart fields above. `upload_url` and
+`curl_recipe` are built from `IMMICH_PUBLIC_URL` (falling back to `IMMICH_BASE_URL`) so remote
+clients receive a reachable host instead of `127.0.0.1`. The server `instructions` likewise
+announce `<IMMICH_PUBLIC_URL>/photos/<assetId>` as the link format for asset pages shown to the
+user; the `immich-photo-search` skill tells the model to use it.
 
 ### Skills over MCP (SEP-2640)
 

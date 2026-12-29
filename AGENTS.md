@@ -146,7 +146,10 @@ npm run build        # runs prebuild (generate + version sync) then tsc
    - `src/upload-authorize.ts` implements the built-in `immich_upload_authorize` tool (find/create
      album, create short-lived upload shared link, return JSON with
      `share_key`/`upload_url`/`curl_recipe`). It is registered in both tool modes and hidden when
-     the filter is read-only (it creates an album and a shared link).
+     the filter is read-only (it creates an album and a shared link). `upload_url`/`curl_recipe`
+     use `config.publicUrls.api` (from `IMMICH_PUBLIC_URL`, defaulting to `IMMICH_BASE_URL`), never
+     the internal `baseUrl` directly; `server.ts` also puts the public web URL and
+     `<url>/photos/<assetId>` link format into the server `instructions`.
    - Skills over MCP are loaded at startup through the SDK's official Skills extension:
      `getSkillsCatalog` in `src/server.ts` calls `loadSkills(dir, { onWarning })` from
      `@modelcontextprotocol/server/ext/skills/node` once per resolved directory (cached); a missing
@@ -167,7 +170,8 @@ npm run build        # runs prebuild (generate + version sync) then tsc
    from `@modelcontextprotocol/server/stdio`, HTTP via `createMcpHandler(factory)` + `toNodeHandler`
    from `@modelcontextprotocol/node` (stateless, in `src/http.ts`); on shutdown it calls
    `closeTasksRuntime()`.
-6. `src/config.ts` parses env vars including `IMMICH_MCP_CONFIRM_MODE`, `IMMICH_MCP_PRESET`
+6. `src/config.ts` parses env vars including `IMMICH_PUBLIC_URL` (user-facing `publicUrls.web` /
+   `publicUrls.api`), `IMMICH_MCP_CONFIRM_MODE`, `IMMICH_MCP_PRESET`
    (`minimal` | `photos` | `readonly` | `admin`), `IMMICH_MCP_TOOL_MODE` (`static` | `gateway`),
    `IMMICH_MCP_SKILLS`, `IMMICH_MCP_SKILLS_DIR`, `IMMICH_MCP_TASKS` and `IMMICH_MCP_TASKS_TOOLS`.
    Explicit filter env vars (`IMMICH_MCP_TAGS`, `IMMICH_MCP_EXCLUDE_TAGS`, `IMMICH_MCP_TOOLS`,

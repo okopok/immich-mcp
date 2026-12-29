@@ -24,6 +24,7 @@ Use this skill when the user asks to find, list, count or browse photos or video
 3. Present results with asset `id`, type, date/time and any people/city present in the response. Ask the user before acting on results (albums, tags, sharing, deletion).
 4. For details about one asset use `immich_get_asset_info` (EXIF, people, albums) or `immich_get_asset_metadata`.
 5. `immich_download_asset` saves the original file into the server's download directory and returns the path. Warn that the path is on the server, not on the user's computer.
+6. When showing results to the user, link each asset with the public Immich URL announced in the server instructions: `<public-url>/photos/<assetId>`. Never build links from the server's internal `IMMICH_BASE_URL` (e.g. `127.0.0.1` or `localhost`) when the public URL differs — the user's browser may be on another machine.
 
 ## Rules
 

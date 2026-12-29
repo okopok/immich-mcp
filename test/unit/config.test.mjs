@@ -43,6 +43,40 @@ test("loadConfig normalises the base URL", () => {
   );
 });
 
+test("loadConfig derives public URLs from IMMICH_BASE_URL by default", () => {
+  const config = loadConfig(baseEnv());
+  assert.deepEqual(config.publicUrls, {
+    web: "http://localhost:2283",
+    api: "http://localhost:2283/api",
+  });
+
+  const prefixed = loadConfig(baseEnv({ IMMICH_BASE_URL: "https://photos.example.com/immich/api/" }));
+  assert.deepEqual(prefixed.publicUrls, {
+    web: "https://photos.example.com/immich",
+    api: "https://photos.example.com/immich/api",
+  });
+});
+
+test("IMMICH_PUBLIC_URL overrides user-facing URLs", () => {
+  const config = loadConfig(baseEnv({ IMMICH_PUBLIC_URL: "http://192.168.1.94:2283" }));
+  assert.equal(config.baseUrl, "http://localhost:2283/api");
+  assert.deepEqual(config.publicUrls, {
+    web: "http://192.168.1.94:2283",
+    api: "http://192.168.1.94:2283/api",
+  });
+
+  const withApi = loadConfig(baseEnv({ IMMICH_PUBLIC_URL: "https://photos.example.com/custom/api/" }));
+  assert.deepEqual(withApi.publicUrls, {
+    web: "https://photos.example.com/custom",
+    api: "https://photos.example.com/custom/api",
+  });
+
+  assert.throws(
+    () => loadConfig(baseEnv({ IMMICH_PUBLIC_URL: "not a url" })),
+    /IMMICH_PUBLIC_URL is not a valid URL/,
+  );
+});
+
 test("loadConfig supports access tokens and extra headers", () => {
   const config = loadConfig({
     IMMICH_BASE_URL: "http://localhost:2283/api",

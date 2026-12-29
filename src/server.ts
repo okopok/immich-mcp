@@ -328,17 +328,24 @@ export async function createServer(config: AppConfig): Promise<CreatedServer> {
   if (skillsCatalog) extensions.push(skillsCatalog);
   if (config.tasks.enabled) extensions.push(getTasksRuntime().extension);
 
+  const instructions: string[] = [];
+  if (skillsCatalog) {
+    instructions.push(
+      "This Immich MCP server publishes Agent Skills via the io.modelcontextprotocol/skills extension. " +
+        "Call skills/list to discover them, skills/get to fetch an entry by URI, and resources/read on " +
+        "skill://<name>/SKILL.md (plus supporting files) to load a skill.",
+    );
+  }
+  instructions.push(
+    `Public Immich web URL for links shown to the user: ${config.publicUrls.web}. ` +
+      `Asset page format: ${config.publicUrls.web}/photos/<assetId>. ` +
+      "Use this URL (not the server's internal API address) for user-facing links.",
+  );
+
   const server = new McpServer(SERVER_INFO, {
     capabilities: { tools: {}, resources: {}, prompts: {} },
     ...(extensions.length > 0 ? { extensions } : {}),
-    ...(skillsCatalog
-      ? {
-          instructions:
-            "This Immich MCP server publishes Agent Skills via the io.modelcontextprotocol/skills extension. " +
-            "Call skills/list to discover them, skills/get to fetch an entry by URI, and resources/read on " +
-            "skill://<name>/SKILL.md (plus supporting files) to load a skill.",
-        }
-      : {}),
+    instructions: instructions.join(" "),
   });
 
   const definitions = getToolDefinitions();

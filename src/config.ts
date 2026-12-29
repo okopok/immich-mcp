@@ -118,8 +118,17 @@ export interface TasksConfig {
   tools: string[];
 }
 
+export interface PublicUrls {
+  /** Immich base URL as reachable by users/clients (no `/api` suffix). */
+  web: string;
+  /** Immich API base URL as reachable by users/clients (with `/api`). */
+  api: string;
+}
+
 export interface AppConfig {
   baseUrl: string;
+  /** User-facing Immich URLs (from IMMICH_PUBLIC_URL, defaults to IMMICH_BASE_URL). */
+  publicUrls: PublicUrls;
   apiKey?: string;
   accessToken?: string;
   headers: Record<string, string>;
@@ -163,6 +172,23 @@ function normalizeBaseUrl(raw: string): string {
   url.search = "";
   url.hash = "";
   return url.toString().replace(/\/$/, "");
+}
+
+function normalizePublicUrl(raw: string): PublicUrls {
+  const url = new URL(raw);
+  url.search = "";
+  url.hash = "";
+  let pathname = url.pathname.replace(/\/+$/, "");
+  if (pathname.endsWith("/api")) pathname = pathname.slice(0, -4);
+  url.pathname = pathname;
+  const web = url.toString().replace(/\/$/, "");
+  url.pathname = `${pathname}/api`;
+  const api = url.toString().replace(/\/$/, "");
+  return { web, api };
+}
+
+function publicUrlsFromApiBase(apiBaseUrl: string): PublicUrls {
+  return normalizePublicUrl(apiBaseUrl);
 }
 
 function parseHeaders(raw: string | undefined): Record<string, string> {
@@ -237,6 +263,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const maxResultCharsRaw = Number.parseInt(env.IMMICH_MCP_MAX_RESULT_CHARS ?? "", 10);
   const maxResultChars = Number.isFinite(maxResultCharsRaw) && maxResultCharsRaw > 0 ? maxResultCharsRaw : 200_000;
 
+  const publicUrlRaw = env.IMMICH_PUBLIC_URL?.trim();
+  let publicUrls: PublicUrls;
+  try {
+    publicUrls = publicUrlRaw ? normalizePublicUrl(publicUrlRaw) : publicUrlsFromApiBase(baseUrl);
+  } catch {
+    throw new Error(`IMMICH_PUBLIC_URL is not a valid URL: ${publicUrlRaw}`);
+  }
+
   const portRaw = Number.parseInt(env.IMMICH_MCP_HTTP_PORT ?? "", 10);
   const port = Number.isFinite(portRaw) && portRaw > 0 ? portRaw : 3000;
 
@@ -250,6 +284,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   const config: AppConfig = {
     baseUrl,
+    publicUrls,
     apiKey,
     accessToken,
     headers: parseHeaders(env.IMMICH_HEADERS),
@@ -285,6 +320,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   logger.debug("Loaded configuration", {
     baseUrl: config.baseUrl,
+    publicUrls: config.publicUrls,
     transport: config.transport,
     downloadDir: config.downloadDir,
     confirmMode: config.confirmMode,

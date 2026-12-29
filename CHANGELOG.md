@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `IMMICH_PUBLIC_URL` setting for user-facing Immich URLs: server `instructions` announce the
+  public web URL for asset links (`<url>/photos/<assetId>`), `immich_upload_authorize` builds
+  `upload_url`/`curl_recipe` from the public API URL, and the `immich-photo-search` skill tells the
+  model to link assets via the public URL. Defaults to `IMMICH_BASE_URL`; tests cover parsing and
+  the public URL in instructions/upload links.
+
 ## [2.0.0] - 2026-12-29
 
 ### Added

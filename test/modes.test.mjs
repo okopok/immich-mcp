@@ -207,6 +207,25 @@ test("preset minimal narrows the generated tool surface", async () => {
   assert.ok(!names.has("immich_empty_queue"));
 });
 
+test("IMMICH_PUBLIC_URL is used for user-facing links and upload URLs", async () => {
+  const client = await connect({ IMMICH_PUBLIC_URL: "https://photos.example.com" });
+  try {
+    const instructions = client.getInstructions() ?? "";
+    assert.match(instructions, /https:\/\/photos\.example\.com\/photos\/<assetId>/);
+
+    const result = await client.callTool({
+      name: "immich_upload_authorize",
+      arguments: { albumName: "Mock Album" },
+    });
+    assert.equal(result.isError, undefined);
+    const payload = JSON.parse(result.content[0].text);
+    assert.equal(payload.upload_url, "https://photos.example.com/api/assets?key=share-key-123");
+    assert.match(payload.curl_recipe, /https:\/\/photos\.example\.com\/api\/assets\?key=share-key-123/);
+  } finally {
+    await client.close();
+  }
+});
+
 test("preset readonly hides all mutations", async () => {
   const client = await connect({ IMMICH_MCP_PRESET: "readonly" });
   const { tools } = await client.listTools();
