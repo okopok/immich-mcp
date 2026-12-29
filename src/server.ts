@@ -1,18 +1,24 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
-import { z } from "zod";
+import { resolve } from "node:path";
+import { McpServer } from "@modelcontextprotocol/server";
+import type { ReadResourceResult, ServerContext, ServerExtension } from "@modelcontextprotocol/server";
+import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
+import { loadSkills } from "@modelcontextprotocol/server/ext/skills/node";
+import { z, type ZodTypeAny } from "zod";
 import type { AppConfig } from "./config.js";
 import { isOperationEnabled } from "./config.js";
+import { isGatewayToolEnabled, registerGatewayMetaTools } from "./gateway.js";
 import { manifest } from "./generated/manifest.js";
 import { sdk } from "./immich.js";
+import { invokeOperation } from "./invoke.js";
 import { logger } from "./logger.js";
+import { dryRunSupported, isDestructiveOperation, needsConfirm } from "./safety.js";
+import { getTasksRuntime, invokeToolWithTasks } from "./tasks.js";
 import type { OperationManifest } from "./types.js";
 import { buildToolDefinitions, type ToolDefinition } from "./tools.js";
-import { invokeOperation } from "./invoke.js";
+import { registerUploadAuthorizeTool } from "./upload-authorize.js";
 import { SERVER_INFO } from "./version.js";
 
 const IDEMPOTENT_METHODS = new Set(["GET", "PUT", "DELETE", "HEAD"]);
-const DESTRUCTIVE_METHODS = new Set(["DELETE"]);
 
 function buildDescription(operation: OperationManifest): string {
   const parts: string[] = [operation.summary];
@@ -24,35 +30,62 @@ function buildDescription(operation: OperationManifest): string {
   return parts.join("\n\n");
 }
 
+function buildToolDescription(operation: OperationManifest, config: AppConfig): string {
+  const parts: string[] = [buildDescription(operation)];
+  if (needsConfirm(operation, config.confirmMode)) {
+    parts.push("Safety: this operation modifies Immich data. Requires `confirm: true` to execute.");
+  }
+  if (dryRunSupported(operation.operationId)) {
+    parts.push("Supports `dryRun: true` to preview the effect without changing anything.");
+  }
+  return parts.join("\n\n");
+}
+
 function toolAnnotations(operation: OperationManifest) {
   return {
     title: operation.summary,
     readOnlyHint: operation.readOnly,
-    destructiveHint: DESTRUCTIVE_METHODS.has(operation.method),
+    destructiveHint: isDestructiveOperation(operation),
     idempotentHint: IDEMPOTENT_METHODS.has(operation.method),
     openWorldHint: true,
   };
 }
 
-function registerTools(server: McpServer, config: AppConfig, definitions: ToolDefinition[]): number {
-  let registered = 0;
-  for (const definition of definitions) {
-    const operation = definition.operation;
-    if (!isOperationEnabled(config.filter, operation)) continue;
-    server.registerTool(
-      operation.toolName,
-      {
-        title: operation.summary,
-        description: buildDescription(operation),
-        inputSchema: definition.inputSchema,
-        annotations: toolAnnotations(operation),
-      },
-      // The callback receives validated arguments matching `inputSchema`.
-      async (args: Record<string, unknown>) => invokeOperation(definition, args, config),
-    );
-    registered++;
+/** Adds the `confirm` / `dryRun` control arguments required by the current safety policy. */
+function safetyInputSchema(operation: OperationManifest, config: AppConfig): Record<string, ZodTypeAny> {
+  const extra: Record<string, ZodTypeAny> = {};
+  if (needsConfirm(operation, config.confirmMode)) {
+    extra.confirm = z
+      .boolean()
+      .optional()
+      .describe("Set to true to confirm this data-modifying operation. Without it the call is refused.");
   }
-  return registered;
+  if (dryRunSupported(operation.operationId)) {
+    extra.dryRun = z
+      .boolean()
+      .optional()
+      .describe("When true, return a preview of what would change without calling Immich. Does not require confirm.");
+  }
+  return extra;
+}
+
+function registerGeneratedTool(server: McpServer, config: AppConfig, definition: ToolDefinition): boolean {
+  const operation = definition.operation;
+  const inputSchema = z.object({ ...definition.inputSchema, ...safetyInputSchema(operation, config) });
+  server.registerTool(
+    operation.toolName,
+    {
+      title: operation.summary,
+      description: buildToolDescription(operation, config),
+      inputSchema: inputSchema as never,
+      annotations: toolAnnotations(operation),
+    },
+    // The callback receives validated arguments matching `inputSchema` plus the
+    // request context (used to check whether the client declared Tasks).
+    (async (args: Record<string, unknown>, ctx: ServerContext) =>
+      invokeToolWithTasks(definition, args, config, ctx)) as never,
+  );
+  return true;
 }
 
 async function callOperation(operationId: string, args: Record<string, unknown> = {}): Promise<unknown> {
@@ -167,9 +200,9 @@ function registerPrompts(server: McpServer): void {
     {
       title: "Find media in Immich",
       description: "Guide the assistant to search for assets using the Immich search tools.",
-      argsSchema: {
+      argsSchema: z.object({
         description: z.string().describe("What to search for, e.g. 'beach photos from 2023'"),
-      },
+      }),
     },
     ({ description }) => ({
       messages: [
@@ -195,10 +228,10 @@ function registerPrompts(server: McpServer): void {
     {
       title: "Organise an album",
       description: "Create or update an album based on search criteria.",
-      argsSchema: {
+      argsSchema: z.object({
         album: z.string().describe("Album name to create or update"),
         criteria: z.string().describe("Which assets should be added"),
-      },
+      }),
     },
     ({ album, criteria }) => ({
       messages: [
@@ -225,7 +258,7 @@ function registerPrompts(server: McpServer): void {
     {
       title: "Immich library report",
       description: "Summarise the state of the Immich library.",
-      argsSchema: {},
+      argsSchema: z.object({}),
     },
     () => ({
       messages: [
@@ -260,17 +293,100 @@ export function getToolDefinitions(): ToolDefinition[] {
   return cachedDefinitions;
 }
 
-export function createServer(config: AppConfig): CreatedServer {
+const skillsCatalogCache = new Map<string, Promise<SkillCatalog | undefined>>();
+
+/** Loads the skill catalog once per directory using the SDK's Skills extension. */
+export function getSkillsCatalog(dir: string): Promise<SkillCatalog | undefined> {
+  const key = resolve(dir);
+  let cached = skillsCatalogCache.get(key);
+  if (!cached) {
+    cached = loadSkills(key, {
+      onWarning: ({ path, message }) => logger.warn(`skills: ${path}: ${message}`),
+    })
+      .then((catalog) => {
+        logger.info(`Loaded ${catalog.entries.length} skill(s) from ${key}`);
+        return catalog;
+      })
+      .catch((error: unknown) => {
+        logger.warn(`skills: cannot load from ${key}: ${(error as Error).message}`);
+        return undefined;
+      });
+    skillsCatalogCache.set(key, cached);
+  }
+  return cached;
+}
+
+/** Clears cached skill catalogs (intended for tests). */
+export function clearSkillsCatalogCache(): void {
+  skillsCatalogCache.clear();
+}
+
+export async function createServer(config: AppConfig): Promise<CreatedServer> {
+  const skillsCatalog = config.skills.enabled ? await getSkillsCatalog(config.skills.dir) : undefined;
+
+  const extensions: ServerExtension[] = [];
+  if (skillsCatalog) extensions.push(skillsCatalog);
+  if (config.tasks.enabled) extensions.push(getTasksRuntime().extension);
+
   const server = new McpServer(SERVER_INFO, {
     capabilities: { tools: {}, resources: {}, prompts: {} },
+    ...(extensions.length > 0 ? { extensions } : {}),
+    ...(skillsCatalog
+      ? {
+          instructions:
+            "This Immich MCP server publishes Agent Skills via the io.modelcontextprotocol/skills extension. " +
+            "Call skills/list to discover them, skills/get to fetch an entry by URI, and resources/read on " +
+            "skill://<name>/SKILL.md (plus supporting files) to load a skill.",
+        }
+      : {}),
   });
 
   const definitions = getToolDefinitions();
-  const toolCount = registerTools(server, config, definitions);
+  const eligible = definitions.filter((definition) => isOperationEnabled(config.filter, definition.operation));
+
+  const registeredNames = new Set<string>();
+  const registerDefinition = (definition: ToolDefinition): boolean => {
+    const name = definition.operation.toolName;
+    if (registeredNames.has(name)) return false;
+    registerGeneratedTool(server, config, definition);
+    registeredNames.add(name);
+    return true;
+  };
+
+  let toolCount = 0;
+  if (config.toolMode === "gateway") {
+    toolCount += registerGatewayMetaTools({
+      server,
+      config,
+      definitions: eligible,
+      isRegistered: (name) => registeredNames.has(name),
+      register: registerDefinition,
+    });
+    for (const definition of eligible) {
+      if (isGatewayToolEnabled(definition.operation.toolName) && registerDefinition(definition)) {
+        toolCount++;
+      }
+    }
+  } else {
+    for (const definition of eligible) {
+      if (registerDefinition(definition)) toolCount++;
+    }
+  }
+
+  // Built-in helper tools are not part of the generated surface. The upload helper
+  // creates an album and a shared link, so it is hidden in read-only mode.
+  const uploadHelper = !config.filter.readOnly;
+  if (uploadHelper) registerUploadAuthorizeTool(server, config, callOperation);
   registerResources(server, config);
   registerPrompts(server);
 
-  logger.info(`Registered ${toolCount}/${definitions.length} tools, resources and prompts`);
+  logger.info(
+    `Registered ${toolCount} generated tool(s) from ${eligible.length} eligible/${definitions.length} total` +
+      ` (mode=${config.toolMode}, ${config.filter.readOnly ? "read-only" : "read-write"}, confirm=${config.confirmMode})` +
+      `${uploadHelper ? ", plus immich_upload_authorize" : ""}, resources and prompts` +
+      `${skillsCatalog ? `, ${skillsCatalog.entries.length} skill(s)` : ""}` +
+      `${config.tasks.enabled ? `, tasks extension (${config.tasks.tools.length} task-capable tool(s))` : ""}`,
+  );
 
   return { server, toolCount, totalOperations: definitions.length };
 }

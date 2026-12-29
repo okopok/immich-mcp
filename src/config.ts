@@ -1,7 +1,11 @@
-import { isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { logger } from "./logger.js";
 
 export type TransportMode = "stdio" | "http" | "both";
+export type ConfirmMode = "none" | "destructive" | "all";
+export type ToolMode = "static" | "gateway";
+export type PresetName = "photos" | "readonly" | "admin" | "minimal";
 
 export interface ToolFilter {
   /** Only expose operations whose tag is in this list (case-insensitive). */
@@ -12,6 +16,106 @@ export interface ToolFilter {
   excludeTools?: string[];
   /** Only expose read-only (GET/HEAD) operations. */
   readOnly: boolean;
+}
+
+export interface PresetDefinition {
+  readonly description: string;
+  readonly includeTags?: readonly string[];
+  readonly excludeTags?: readonly string[];
+  readonly readOnly?: boolean;
+}
+
+export const PRESETS: Record<PresetName, PresetDefinition> = {
+  minimal: {
+    description: "Common photo management: Assets, Albums, Search, People",
+    includeTags: ["Assets", "Albums", "Search", "People"],
+  },
+  photos: {
+    description: "Photo library management without admin/maintenance groups",
+    includeTags: [
+      "Assets",
+      "Albums",
+      "Search",
+      "People",
+      "Tags",
+      "Memories",
+      "Shared links",
+      "Activities",
+      "Stacks",
+      "Timeline",
+      "Trash",
+      "Download",
+      "Map",
+      "Views",
+    ],
+  },
+  readonly: {
+    description: "Read-only (GET/HEAD) operations across all groups",
+    readOnly: true,
+  },
+  admin: {
+    description: "Administration, jobs, users, backups and server maintenance",
+    includeTags: [
+      "Users (admin)",
+      "Maintenance (admin)",
+      "Config (admin)",
+      "Authentication (admin)",
+      "Database Backups (admin)",
+      "Jobs",
+      "Queues",
+      "Libraries",
+      "Server",
+      "System config",
+      "System metadata",
+      "Sync",
+      "API keys",
+      "Sessions",
+      "Users",
+      "Trash",
+    ],
+  },
+};
+
+export const PRESET_NAMES = Object.keys(PRESETS) as PresetName[];
+
+export function isPresetName(value: string): value is PresetName {
+  return Object.hasOwn(PRESETS, value);
+}
+
+export function resolvePreset(name: string): PresetDefinition {
+  const normalized = name.trim().toLowerCase();
+  if (!isPresetName(normalized)) {
+    throw new Error(`IMMICH_MCP_PRESET must be one of ${PRESET_NAMES.join("|")} (got "${name}")`);
+  }
+  return PRESETS[normalized];
+}
+
+export interface SkillsConfig {
+  /** Serve Agent Skills via the io.modelcontextprotocol/skills extension. */
+  enabled: boolean;
+  /** Directory whose subfolders contain SKILL.md files. */
+  dir: string;
+}
+
+/** Generated tools that run as background tasks when the client declares the tasks extension. */
+export const DEFAULT_TASK_TOOLS = [
+  "immich_download_archive",
+  "immich_upload_asset",
+  "immich_get_integrity_report_csv",
+  "immich_run_queue_command_legacy",
+  "immich_run_asset_jobs",
+  "immich_create_job",
+  "immich_update_assets",
+  "immich_bulk_tag_assets",
+  "immich_untag_assets",
+  "immich_update_bulk_asset_metadata",
+] as const;
+
+export interface TasksConfig {
+  /** Serve the io.modelcontextprotocol/tasks extension. */
+  enabled: boolean;
+  /** Tool names that become background tasks when the client declares the tasks extension. */
+  tools: string[];
 }
 
 export interface AppConfig {
@@ -30,6 +134,11 @@ export interface AppConfig {
   downloadDir: string;
   maxResultChars: number;
   filter: ToolFilter;
+  confirmMode: ConfirmMode;
+  toolMode: ToolMode;
+  preset?: PresetName;
+  skills: SkillsConfig;
+  tasks: TasksConfig;
 }
 
 function splitList(value: string | undefined): string[] | undefined {
@@ -70,6 +179,22 @@ function parseHeaders(raw: string | undefined): Record<string, string> {
   }
 }
 
+function parseConfirmMode(raw: string | undefined): ConfirmMode {
+  const value = (raw ?? "destructive").trim().toLowerCase();
+  if (value !== "none" && value !== "destructive" && value !== "all") {
+    throw new Error(`IMMICH_MCP_CONFIRM_MODE must be one of none|destructive|all (got "${raw}")`);
+  }
+  return value;
+}
+
+function parseToolMode(raw: string | undefined): ToolMode {
+  const value = (raw ?? "static").trim().toLowerCase();
+  if (value !== "static" && value !== "gateway") {
+    throw new Error(`IMMICH_MCP_TOOL_MODE must be one of static|gateway (got "${raw}")`);
+  }
+  return value;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const baseUrlRaw = env.IMMICH_BASE_URL?.trim();
   if (!baseUrlRaw) {
@@ -94,6 +219,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`IMMICH_MCP_TRANSPORT must be one of stdio|http|both (got "${transportRaw}")`);
   }
 
+  const presetRaw = env.IMMICH_MCP_PRESET?.trim();
+  let presetName: PresetName | undefined;
+  let preset: PresetDefinition | undefined;
+  if (presetRaw) {
+    const normalized = presetRaw.toLowerCase();
+    if (!isPresetName(normalized)) {
+      throw new Error(`IMMICH_MCP_PRESET must be one of ${PRESET_NAMES.join("|")} (got "${presetRaw}")`);
+    }
+    presetName = normalized;
+    preset = PRESETS[normalized];
+  }
+
   const downloadDirRaw = env.IMMICH_MCP_DOWNLOAD_DIR?.trim() || "./downloads";
   const downloadDir = isAbsolute(downloadDirRaw) ? downloadDirRaw : resolve(process.cwd(), downloadDirRaw);
 
@@ -102,6 +239,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   const portRaw = Number.parseInt(env.IMMICH_MCP_HTTP_PORT ?? "", 10);
   const port = Number.isFinite(portRaw) && portRaw > 0 ? portRaw : 3000;
+
+  const bundledSkillsDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "skills");
+  const skillsDirRaw = env.IMMICH_MCP_SKILLS_DIR?.trim();
+  const skillsDir = skillsDirRaw
+    ? isAbsolute(skillsDirRaw)
+      ? skillsDirRaw
+      : resolve(process.cwd(), skillsDirRaw)
+    : bundledSkillsDir;
 
   const config: AppConfig = {
     baseUrl,
@@ -117,12 +262,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     },
     downloadDir,
     maxResultChars,
+    confirmMode: parseConfirmMode(env.IMMICH_MCP_CONFIRM_MODE),
+    toolMode: parseToolMode(env.IMMICH_MCP_TOOL_MODE),
+    preset: presetName,
+    skills: {
+      enabled: bool(env.IMMICH_MCP_SKILLS, true),
+      dir: skillsDir,
+    },
+    tasks: {
+      enabled: bool(env.IMMICH_MCP_TASKS, true),
+      tools: splitList(env.IMMICH_MCP_TASKS_TOOLS) ?? [...DEFAULT_TASK_TOOLS],
+    },
     filter: {
-      includeTags: splitList(env.IMMICH_MCP_TAGS),
-      excludeTags: splitList(env.IMMICH_MCP_EXCLUDE_TAGS),
+      includeTags: splitList(env.IMMICH_MCP_TAGS) ?? (preset?.includeTags ? [...preset.includeTags] : undefined),
+      excludeTags: splitList(env.IMMICH_MCP_EXCLUDE_TAGS) ?? (preset?.excludeTags ? [...preset.excludeTags] : undefined),
       includeTools: splitList(env.IMMICH_MCP_TOOLS),
       excludeTools: splitList(env.IMMICH_MCP_EXCLUDE_TOOLS),
-      readOnly: bool(env.IMMICH_MCP_READONLY),
+      readOnly:
+        env.IMMICH_MCP_READONLY !== undefined ? bool(env.IMMICH_MCP_READONLY) : (preset?.readOnly ?? false),
     },
   };
 
@@ -130,6 +287,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     baseUrl: config.baseUrl,
     transport: config.transport,
     downloadDir: config.downloadDir,
+    confirmMode: config.confirmMode,
+    toolMode: config.toolMode,
+    preset: config.preset,
+    skills: config.skills,
+    tasks: config.tasks,
   });
   return config;
 }

@@ -118,9 +118,9 @@ function buildObject(schema: JsonSchema, ctx: ZodFidelityContext, depth: number)
   const additional = schema.additionalProperties;
   if (Object.keys(shape).length === 0) {
     if (additional && typeof additional === "object") {
-      return z.record(build(additional, ctx, depth + 1));
+      return z.record(z.string(), build(additional, ctx, depth + 1));
     }
-    return z.record(z.unknown());
+    return z.record(z.string(), z.unknown());
   }
   const object = z.object(shape);
   return additional === false ? object : object.passthrough();

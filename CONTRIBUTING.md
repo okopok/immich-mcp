@@ -15,7 +15,7 @@ npm install
 npm run build
 ```
 
-Requirements: Node.js 18+ (Node 20+ recommended), npm.
+Requirements: Node.js 20+, npm.
 
 ## Before you open a pull request
 

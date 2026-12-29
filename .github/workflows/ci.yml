@@ -34,8 +34,8 @@ jobs:
       - name: Generate manifest and build
         run: npm run build
 
-      - name: Verify the generated manifest is up to date
-        run: git diff --exit-code -- src/generated/manifest.ts
+      - name: Verify generated files are up to date
+        run: git diff --exit-code -- src/generated/manifest.ts src/generated/version.ts
 
       - name: Run tests
         run: npm test

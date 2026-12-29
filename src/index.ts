@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { loadConfig, type ToolFilter } from "./config.js";
 import { startHttpServer } from "./http.js";
 import { initImmich } from "./immich.js";
 import { logger } from "./logger.js";
 import { createServer, getToolDefinitions } from "./server.js";
+import { closeTasksRuntime } from "./tasks.js";
 import { VERSION } from "./version.js";
 
 const USAGE = `immich-mcp ${VERSION} — Model Context Protocol server for Immich
@@ -88,10 +89,8 @@ async function main(): Promise<void> {
   const handles: Array<{ close(): Promise<void> }> = [];
 
   if (config.transport === "stdio" || config.transport === "both") {
-    const { server } = createServer(config);
-    const transport = new StdioServerTransport();
-    await server.connect(transport);
-    handles.push({ close: () => server.close() });
+    const handle = serveStdio(async () => (await createServer(config)).server);
+    handles.push({ close: () => handle.close() });
     logger.info("Immich MCP server running on stdio");
   }
 
@@ -103,6 +102,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string) => {
     logger.info(`Received ${signal}, shutting down`);
     await Promise.allSettled(handles.map((handle) => handle.close()));
+    closeTasksRuntime();
     process.exit(0);
   };
   process.on("SIGINT", () => void shutdown("SIGINT"));

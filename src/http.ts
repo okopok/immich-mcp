@@ -1,5 +1,6 @@
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { toNodeHandler } from "@modelcontextprotocol/node";
+import { createMcpHandler } from "@modelcontextprotocol/server";
 import type { AppConfig } from "./config.js";
 import { logger } from "./logger.js";
 import { createServer } from "./server.js";
@@ -18,15 +19,6 @@ function send(res: ServerResponse, status: number, body: unknown): void {
   res.end(payload);
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk as Buffer);
-  if (chunks.length === 0) return undefined;
-  const raw = Buffer.concat(chunks).toString("utf8");
-  if (raw.trim() === "") return undefined;
-  return JSON.parse(raw);
-}
-
 export interface HttpHandle {
   close(): Promise<void>;
   url: string;
@@ -34,6 +26,11 @@ export interface HttpHandle {
 
 export async function startHttpServer(config: AppConfig): Promise<HttpHandle> {
   const { host, port, path } = config.http;
+
+  // Stateless streamable HTTP: the SDK's handler builds a fresh server from the
+  // factory for every request and mounts the web-standard MCP endpoint.
+  const mcpHandler = createMcpHandler(async () => (await createServer(config)).server);
+  const nodeHandler = toNodeHandler(mcpHandler);
 
   const httpServer = createHttpServer(async (req, res) => {
     try {
@@ -52,39 +49,8 @@ export async function startHttpServer(config: AppConfig): Promise<HttpHandle> {
         send(res, 401, { error: "Unauthorized" });
         return;
       }
-      if (!["POST", "GET", "DELETE"].includes(req.method ?? "")) {
-        send(res, 405, { error: "Method not allowed" });
-        return;
-      }
 
-      let body: unknown;
-      if (req.method === "POST") {
-        try {
-          body = await readJsonBody(req);
-        } catch {
-          send(res, 400, {
-            jsonrpc: "2.0",
-            error: { code: -32700, message: "Parse error" },
-            id: null,
-          });
-          return;
-        }
-      }
-
-      // Stateless mode: a fresh server + transport handles every request.
-      const { server } = createServer(config);
-      const transport = new StreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-        enableJsonResponse: true,
-      });
-
-      res.on("close", () => {
-        void transport.close();
-        void server.close();
-      });
-
-      await server.connect(transport);
-      await transport.handleRequest(req, res, body);
+      await nodeHandler(req, res);
     } catch (error) {
       logger.error("HTTP request failed", error);
       if (!res.headersSent) send(res, 500, { error: "Internal server error" });
@@ -104,9 +70,11 @@ export async function startHttpServer(config: AppConfig): Promise<HttpHandle> {
 
   return {
     url,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
+    close: async () => {
+      await mcpHandler.close();
+      await new Promise<void>((resolve, reject) => {
         httpServer.close((error) => (error ? reject(error) : resolve()));
-      }),
+      });
+    },
   };
 }
