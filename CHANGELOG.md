@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-30
+
+### Added
+
+- Gateway meta-tool `immich_tools_search` for keyword search across tool name, operation id,
+  summary, tag, path and description, with optional `tag` group filter and `limit`
+  (default 20, max 100); results include enabled state and a hint for `immich_tools_enable`.
+
 ## [2.1.0] - 2026-12-29
 
 ### Added
@@ -83,7 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - OpenAPI spec fetch and manifest generation scripts with build-time drift checks against the
   `@immich/sdk` type declarations.
 
-[Unreleased]: https://github.com/okopok/immich-mcp/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/okopok/immich-mcp/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/okopok/immich-mcp/releases/tag/v2.2.0
 [2.1.0]: https://github.com/okopok/immich-mcp/releases/tag/v2.1.0
 [2.0.0]: https://github.com/okopok/immich-mcp/releases/tag/v2.0.0
 [0.1.0]: https://github.com/okopok/immich-mcp/releases/tag/v0.1.0

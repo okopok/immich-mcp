@@ -1,6 +1,6 @@
 {
   "name": "immich-mcp",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Full-featured, open-source Model Context Protocol (MCP) server for managing an Immich instance. Auto-generated from the official Immich OpenAPI specification and built on @immich/sdk.",
   "type": "module",
   "license": "MIT",
