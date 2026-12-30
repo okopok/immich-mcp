@@ -77,7 +77,56 @@ function matchTools(definitions: ToolDefinition[], tools: string[]): { matched: 
   return { matched, unknown };
 }
 
-/** Registers the two gateway meta-tools. Returns the number of tools registered (2). */
+interface ToolSearchHit {
+  definition: ToolDefinition;
+  score: number;
+}
+
+const DEFAULT_SEARCH_LIMIT = 20;
+
+/**
+ * Finds tools whose searchable fields contain every query token. Matches in the
+ * tool name and operation id rank above summary/tag/path/description matches;
+ * ties are broken alphabetically for deterministic output.
+ */
+function searchDefinitions(definitions: ToolDefinition[], query: string): ToolSearchHit[] {
+  const tokens = query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  const hits: ToolSearchHit[] = [];
+  for (const definition of definitions) {
+    const operation = definition.operation;
+    const fields: Array<{ value: string; weight: number }> = [
+      { value: operation.toolName.toLowerCase(), weight: 6 },
+      { value: operation.operationId.toLowerCase(), weight: 5 },
+      { value: operation.summary.toLowerCase(), weight: 3 },
+      { value: operation.tag.toLowerCase(), weight: 2 },
+      { value: operation.path.toLowerCase(), weight: 1 },
+      { value: (operation.description ?? "").toLowerCase(), weight: 1 },
+    ];
+    let score = 0;
+    let matchedAll = true;
+    for (const token of tokens) {
+      let tokenScore = 0;
+      for (const field of fields) {
+        if (!field.value.includes(token)) continue;
+        tokenScore = Math.max(tokenScore, field.value === token ? field.weight * 2 : field.weight);
+      }
+      if (tokenScore === 0) {
+        matchedAll = false;
+        break;
+      }
+      score += tokenScore;
+    }
+    if (matchedAll) hits.push({ definition, score });
+  }
+  return hits.sort(
+    (a, b) => b.score - a.score || a.definition.operation.toolName.localeCompare(b.definition.operation.toolName),
+  );
+}
+
+/** Registers the gateway meta-tools (search, list, enable). Returns the number of tools registered (3). */
 export function registerGatewayMetaTools(ctx: GatewayContext): number {
   const { server, definitions } = ctx;
 
@@ -138,7 +187,94 @@ export function registerGatewayMetaTools(ctx: GatewayContext): number {
         total: definitions.length,
         enabled,
         groups: groupSummary(definitions),
-        hint: 'Call immich_tools_enable with {"tags": ["Albums"]}, {"tools": ["immich_search_assets"]} or {"all": true}.',
+        hint: 'Find tools with immich_tools_search, or call immich_tools_enable with {"tags": ["Albums"]}, {"tools": ["immich_search_assets"]} or {"all": true}.',
+      };
+      return textResult(JSON.stringify(payload, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "immich_tools_search",
+    {
+      title: "Search Immich tools",
+      description:
+        "Search the available Immich API tools by keywords across tool name, operation id, summary, tag, path and description. " +
+        "Optionally restrict results to one API group with `tag` and cap the number of results with `limit`. " +
+        "In gateway mode, enable tools with immich_tools_enable before calling them.",
+      inputSchema: z.object({
+        query: z
+          .string()
+          .trim()
+          .min(1)
+          .describe('Keywords to search for, e.g. "album" or "smart search".'),
+        tag: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("Restrict results to this API group (tag), case-insensitive."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe(`Maximum number of results to return (default ${DEFAULT_SEARCH_LIMIT}, max 100).`),
+      }),
+      annotations: {
+        title: "Search Immich tools",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (args) => {
+      const query = typeof args.query === "string" ? args.query.trim() : "";
+      const tag = typeof args.tag === "string" ? args.tag.trim() : "";
+      const limit = typeof args.limit === "number" ? args.limit : DEFAULT_SEARCH_LIMIT;
+      if (!query) return textResult("Query must not be empty.", true);
+
+      let pool = definitions;
+      if (tag) {
+        const wanted = tag.toLowerCase();
+        const matching = definitions.filter((definition) => definition.operation.tag.toLowerCase() === wanted);
+        if (matching.length === 0) {
+          return textResult(
+            JSON.stringify(
+              { error: `Unknown or disabled group "${tag}".`, groups: groupSummary(definitions) },
+              null,
+              2,
+            ),
+            true,
+          );
+        }
+        pool = matching;
+      }
+
+      const hits = searchDefinitions(pool, query);
+      const results = hits.slice(0, limit).map(({ definition, score }) => ({
+        name: definition.operation.toolName,
+        tag: definition.operation.tag,
+        summary: definition.operation.summary,
+        method: definition.operation.method,
+        path: definition.operation.path,
+        readOnly: definition.operation.readOnly,
+        destructive: isDestructiveOperation(definition.operation),
+        enabled: enabledToolNames.has(definition.operation.toolName),
+        score,
+      }));
+      const payload = {
+        query,
+        ...(tag ? { tag: pool[0]!.operation.tag } : {}),
+        count: results.length,
+        total_matches: hits.length,
+        limit,
+        results,
+        hint:
+          results.length > 0
+            ? `Enable tools with immich_tools_enable, e.g. {"tools": ["${results[0]!.name}"]}.`
+            : "Try different keywords or omit `tag`.",
       };
       return textResult(JSON.stringify(payload, null, 2));
     },
@@ -244,5 +380,5 @@ export function registerGatewayMetaTools(ctx: GatewayContext): number {
     },
   );
 
-  return 2;
+  return 3;
 }

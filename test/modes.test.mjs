@@ -58,7 +58,7 @@ test("gateway mode starts with meta-tools only and enables groups on demand", as
   const initial = await client.listTools();
   assert.deepEqual(
     initial.tools.map((tool) => tool.name).sort(),
-    ["immich_tools_enable", "immich_tools_list", "immich_upload_authorize"],
+    ["immich_tools_enable", "immich_tools_list", "immich_tools_search", "immich_upload_authorize"],
   );
 
   const listing = await client.callTool({ name: "immich_tools_list", arguments: { tag: "Albums" } });
@@ -91,6 +91,63 @@ test("gateway mode starts with meta-tools only and enables groups on demand", as
   const missing = await client.callTool({ name: "immich_tools_enable", arguments: { tags: ["No Such Group"] } });
   assert.equal(missing.isError, true);
   assert.match(missing.content[0].text, /No matching tools/);
+});
+
+test("gateway mode search finds tools by keyword with tag and limit filters", async () => {
+  const client = await connect({ IMMICH_MCP_TOOL_MODE: "gateway" });
+
+  const broad = await client.callTool({ name: "immich_tools_search", arguments: { query: "album" } });
+  assert.equal(broad.isError, undefined, broad.content?.[0]?.text);
+  const broadPayload = JSON.parse(broad.content[0].text);
+  assert.equal(broadPayload.query, "album");
+  assert.ok(broadPayload.total_matches >= broadPayload.count);
+  assert.ok(broadPayload.count <= 20);
+  assert.ok(broadPayload.results.some((tool) => tool.name === "immich_get_all_albums"));
+  assert.ok(broadPayload.results.every((tool) => tool.enabled === false));
+
+  const scoped = await client.callTool({
+    name: "immich_tools_search",
+    arguments: { query: "smart", tag: "search" },
+  });
+  assert.equal(scoped.isError, undefined);
+  const scopedPayload = JSON.parse(scoped.content[0].text);
+  assert.equal(scopedPayload.tag, "Search");
+  assert.ok(scopedPayload.results.some((tool) => tool.name === "immich_search_smart"));
+  assert.ok(scopedPayload.results.every((tool) => tool.tag === "Search"));
+
+  const limited = await client.callTool({
+    name: "immich_tools_search",
+    arguments: { query: "album", limit: 2 },
+  });
+  assert.equal(limited.isError, undefined);
+  const limitedPayload = JSON.parse(limited.content[0].text);
+  assert.equal(limitedPayload.limit, 2);
+  assert.equal(limitedPayload.count, 2);
+  assert.equal(limitedPayload.results.length, 2);
+  assert.ok(limitedPayload.total_matches >= 2);
+
+  const enabled = await client.callTool({
+    name: "immich_tools_enable",
+    arguments: { tools: [limitedPayload.results[0].name] },
+  });
+  assert.equal(enabled.isError, undefined);
+  const afterEnable = await client.callTool({ name: "immich_tools_search", arguments: { query: "album", limit: 2 } });
+  const afterPayload = JSON.parse(afterEnable.content[0].text);
+  assert.ok(afterPayload.results.some((tool) => tool.name === limitedPayload.results[0].name && tool.enabled === true));
+
+  const noHits = await client.callTool({
+    name: "immich_tools_search",
+    arguments: { query: "zzzznotatool" },
+  });
+  assert.equal(noHits.isError, undefined);
+  assert.equal(JSON.parse(noHits.content[0].text).count, 0);
+
+  const unknownTag = await client.callTool({
+    name: "immich_tools_search",
+    arguments: { query: "album", tag: "No Such Group" },
+  });
+  assert.equal(unknownTag.isError, true);
+  assert.match(unknownTag.content[0].text, /Unknown or disabled group/);
 });
 
 function freePort() {

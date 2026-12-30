@@ -10,7 +10,7 @@ managing an [Immich](https://immich.app) instance.
 
 It exposes **every operation of the official Immich API** (276 generated tools from the
 OpenAPI specification, plus built-in helper tools such as `immich_upload_authorize` and, in
-gateway mode, `immich_tools_list` / `immich_tools_enable`) to any MCP client such as Claude
+gateway mode, `immich_tools_search` / `immich_tools_list` / `immich_tools_enable`) to any MCP client such as Claude
 Desktop, Claude Code, Cursor, Windsurf, OpenCode or the MCP Inspector. The runtime is built on
 the official [`@immich/sdk`](https://www.npmjs.com/package/@immich/sdk), so requests are typed
 and generated from the same source as the Immich web client.
@@ -24,7 +24,8 @@ and generated from the same source as the Immich web client.
 - **Complete coverage** — 276 generated tools across 41 API groups (Assets, Albums, People, Tags,
   Search, Memories, Shared links, Users, Jobs, Libraries, Trash, Stacks, Faces, Activities,
   Duplicates, Sessions, API keys, Queues, Backups, admin config, …), plus built-in tools
-  (`immich_upload_authorize`, and gateway meta-tools `immich_tools_list` / `immich_tools_enable`).
+  (`immich_upload_authorize`, and gateway meta-tools `immich_tools_search` / `immich_tools_list` /
+  `immich_tools_enable`).
 - **Flattened request bodies** — DTO fields are exposed as first-class tool arguments, so an LLM
   does not have to nest everything under `body`.
 - **File uploads & downloads** — multipart uploads accept a local file path (or a data URL);
@@ -33,8 +34,8 @@ and generated from the same source as the Immich web client.
 - **Two transports** — `stdio` (local clients) and streamable `http` (remote/hosted), or both.
 - **Filtering & safety** — tool surface presets, group/tool allow/deny lists, read-only mode, a
   confirmation gate for destructive/all mutations, and `dryRun` previews.
-- **Gateway mode (lazy tool loading)** — expose only `immich_tools_list` / `immich_tools_enable`
-  initially and enable tools on demand to keep client context small.
+- **Gateway mode (lazy tool loading)** — expose only `immich_tools_search` / `immich_tools_list` /
+  `immich_tools_enable` initially and enable tools on demand to keep client context small.
 - **Resources & prompts** — server/user/library metadata as MCP resources plus ready-made prompts.
 - **Skills over MCP (SEP-2640)** — uses the MCP SDK's official
   `io.modelcontextprotocol/skills` extension to serve 6 bundled Agent Skills (read-only/search,
@@ -90,7 +91,7 @@ All configuration is via environment variables:
 | `IMMICH_MCP_READONLY` | no | `0` | Set to `1` to expose only `GET` operations. Overrides `IMMICH_MCP_PRESET`. |
 | `IMMICH_MCP_PRESET` | no | — | Tool surface preset: `minimal`, `photos`, `readonly` or `admin`. Explicit filter env vars above override the preset. |
 | `IMMICH_MCP_CONFIRM_MODE` | no | `destructive` | Mutation confirmation gate: `none` (never ask), `destructive` (HTTP `DELETE` plus `emptyQueue`/`emptyTrash` require `confirm: true`), `all` (every non-`GET` operation requires `confirm: true`). Refused calls return an MCP error with `isError: true` telling the model to re-run with `confirm: true`. |
-| `IMMICH_MCP_TOOL_MODE` | no | `static` | `static` exposes all generated tools up front; `gateway` exposes only `immich_tools_list` / `immich_tools_enable` and enables tools on demand. |
+| `IMMICH_MCP_TOOL_MODE` | no | `static` | `static` exposes all generated tools up front; `gateway` exposes only `immich_tools_search` / `immich_tools_list` / `immich_tools_enable` and enables tools on demand. |
 | `IMMICH_MCP_SKILLS` | no | `1` | Set to `0`/`false` to disable the Skills over MCP extension completely (no capability declaration, `skills/*` methods, or `skill://` resources). |
 | `IMMICH_MCP_SKILLS_DIR` | no | bundled `skills/` | Directory containing skill folders (`SKILL.md` plus optional supporting files). Loaded once at startup via the SDK Skills extension; invalid skills are skipped with a warning. |
 | `IMMICH_MCP_TASKS` | no | `1` | Set to `0`/`false` to disable the MCP Tasks extension completely (no capability declaration, no task handles; all tools run synchronously). |
@@ -223,9 +224,12 @@ Explicit filter variables (`IMMICH_MCP_TAGS`, `IMMICH_MCP_EXCLUDE_TAGS`, `IMMICH
 
 ### Gateway mode (lazy tool loading)
 
-With `IMMICH_MCP_TOOL_MODE=gateway` the server initially exposes only two meta-tools instead of
+With `IMMICH_MCP_TOOL_MODE=gateway` the server initially exposes only three meta-tools instead of
 all generated tools (plus built-ins, resources and prompts):
 
+- `immich_tools_search` — searches the available tools by keywords (`query`, required) across tool
+  name, operation id, summary, tag, path and description; optional `tag` restricts to one group and
+  `limit` (default 20, max 100) caps the number of results.
 - `immich_tools_list` — returns groups and counts, or the tools of one group when passed `tag`.
 - `immich_tools_enable` — enables matching tools via `tags?: string[]`, `tools?: string[]` and/or
   `all?: boolean`. It emits MCP `notifications/tools/list_changed` so clients refresh `tools/list`.
@@ -394,7 +398,7 @@ task records are retained in memory for 60 minutes (`ttlMs` 1h).
 | `immich_update_bulk_asset_metadata` | Bulk-updates asset metadata. |
 
 Only generated tools can be task-capable; built-in `immich_upload_authorize` and gateway
-meta-tools (`immich_tools_list` / `immich_tools_enable`) are not. Override the list with
+meta-tools (`immich_tools_search` / `immich_tools_list` / `immich_tools_enable`) are not. Override the list with
 `IMMICH_MCP_TASKS_TOOLS` (comma-separated tool names), or disable the extension entirely with
 `IMMICH_MCP_TASKS=0`/`false` (no capability declaration, no task handles, all tools synchronous).
 
@@ -503,8 +507,8 @@ Tools are named `immich_<snake_case operationId>`, e.g.:
 | `immich_run_queue_command` | queue/job control |
 
 Generated tools = **276** plus built-in tools. Built-ins include `immich_upload_authorize` in both
-tool modes (except read-only mode), and the gateway meta-tools `immich_tools_list` /
-`immich_tools_enable` when `IMMICH_MCP_TOOL_MODE=gateway`. Agent Skills are not tools: they are
+tool modes (except read-only mode), and the gateway meta-tools `immich_tools_search` /
+`immich_tools_list` / `immich_tools_enable` when `IMMICH_MCP_TOOL_MODE=gateway`. Agent Skills are not tools: they are
 served as `skill://` resources and through the Skills extension methods (see
 [Skills over MCP](#skills-over-mcp-sep-2640)).
 

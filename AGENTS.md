@@ -14,8 +14,8 @@ tool surface is **auto-generated** from the Immich OpenAPI specification.
   `@modelcontextprotocol/client` ^2.6.0 (dev/tests), `@modelcontextprotocol/node` ^2.1.3 (HTTP
   adapter), `zod` ^4.2.0.
 - Currently generated against Immich API **3.2.4** → **276 generated tools** across **41 groups**,
-  plus built-in tools (`immich_upload_authorize`; gateway meta-tools `immich_tools_list` /
-  `immich_tools_enable` in gateway mode).
+  plus built-in tools (`immich_upload_authorize`; gateway meta-tools `immich_tools_search` /
+  `immich_tools_list` / `immich_tools_enable` in gateway mode).
 - Transports: `stdio` (default), streamable `http`, or `both`.
 - Tool modes: `static` (default) or `gateway` (lazy loading via meta-tools).
 - Safety: `IMMICH_MCP_CONFIRM_MODE` (`none` | `destructive` default | `all`) confirmation gate in
@@ -139,10 +139,11 @@ npm run build        # runs prebuild (generate + version sync) then tsc
      tasks outlive the per-request `McpServer` built by `createMcpHandler`; `src/index.ts` closes
      the runtime on shutdown. The store is in-memory only (1h TTL, 1000 ms poll hint) and not
      durable across restarts.
-   - Gateway mode (`src/gateway.ts`): initially expose only `immich_tools_list` (groups/counts, or
-     one group's tools via `tag`) and `immich_tools_enable` (`tags?`, `tools?`, `all?`); enabling
-     tools emits `notifications/tools/list_changed`. Note: HTTP transport is stateless, so the
-     enabled set is shared process-wide.
+   - Gateway mode (`src/gateway.ts`): initially expose only `immich_tools_search` (`query`,
+     optional `tag`, `limit`), `immich_tools_list` (groups/counts, or one group's tools via `tag`)
+     and `immich_tools_enable` (`tags?`, `tools?`, `all?`); enabling tools emits
+     `notifications/tools/list_changed`. Note: HTTP transport is stateless, so the enabled set is
+     shared process-wide.
    - `src/upload-authorize.ts` implements the built-in `immich_upload_authorize` tool (find/create
      album, create short-lived upload shared link, return JSON with
      `share_key`/`upload_url`/`curl_recipe`). It is registered in both tool modes and hidden when

@@ -10,7 +10,8 @@
 
 Он публикует **все операции официального API Immich** (276 сгенерированных инструментов из
 OpenAPI-спецификации плюс встроенные вспомогательные инструменты, такие как
-`immich_upload_authorize`, а в gateway-режиме — `immich_tools_list` / `immich_tools_enable`) для
+`immich_upload_authorize`, а в gateway-режиме — `immich_tools_search` / `immich_tools_list` /
+`immich_tools_enable`) для
 любого MCP-клиента: Claude Desktop, Claude Code, Cursor, Windsurf, OpenCode или MCP Inspector.
 Рантайм построен на официальном [`@immich/sdk`](https://www.npmjs.com/package/@immich/sdk),
 поэтому запросы типизированы и генерируются из того же источника, что и веб-клиент Immich.
@@ -25,7 +26,7 @@ OpenAPI-спецификации плюс встроенные вспомога�
   Tags, Search, Memories, Shared links, Users, Jobs, Libraries, Trash, Stacks, Faces, Activities,
   Duplicates, Sessions, API keys, Queues, Backups, admin config и т.д.) плюс встроенные
   инструменты (`immich_upload_authorize`, а в gateway-режиме — мета-инструменты
-  `immich_tools_list` / `immich_tools_enable`).
+  `immich_tools_search` / `immich_tools_list` / `immich_tools_enable`).
 - **«Расплющенные» тела запросов** — поля DTO вынесены в аргументы инструмента, поэтому LLM не
   нужно вкладывать всё в объект `body`.
 - **Загрузка и скачивание файлов** — multipart-загрузка принимает путь к локальному файлу (или
@@ -37,8 +38,8 @@ OpenAPI-спецификации плюс встроенные вспомога�
   групп и инструментов, режим «только чтение», подтверждение для разрушающих/всех изменений и
   превью `dryRun`.
 - **Gateway-режим (ленивая загрузка инструментов)** — изначально открываются только
-  `immich_tools_list` / `immich_tools_enable`, а инструменты включаются по мере необходимости, чтобы
-  экономить контекст клиента.
+  `immich_tools_search` / `immich_tools_list` / `immich_tools_enable`, а инструменты включаются по
+  мере необходимости, чтобы экономить контекст клиента.
 - **Ресурсы и промпты** — метаданные сервера/пользователя/библиотеки как MCP-ресурсы плюс готовые
   промпты.
 - **Skills over MCP (SEP-2640)** — использует официальное расширение
@@ -94,7 +95,7 @@ npm run build
 | `IMMICH_MCP_READONLY` | нет | `0` | `1` — открыть только операции `GET`. Перекрывает `IMMICH_MCP_PRESET`. |
 | `IMMICH_MCP_PRESET` | нет | — | Пресет набора инструментов: `minimal`, `photos`, `readonly` или `admin`. Явные переменные фильтрации выше перекрывают пресет. |
 | `IMMICH_MCP_CONFIRM_MODE` | нет | `destructive` | Гейт подтверждения изменений: `none` (не спрашивать), `destructive` (HTTP `DELETE`, а также `emptyQueue`/`emptyTrash` требуют `confirm: true`), `all` (каждая не-`GET` операция требует `confirm: true`). Отклонённый вызов возвращает MCP-ошибку с `isError: true` и просьбой повторить вызов с `confirm: true`. |
-| `IMMICH_MCP_TOOL_MODE` | нет | `static` | `static` — сразу открыть все сгенерированные инструменты; `gateway` — открыть только `immich_tools_list` / `immich_tools_enable` и включать инструменты по запросу. |
+| `IMMICH_MCP_TOOL_MODE` | нет | `static` | `static` — сразу открыть все сгенерированные инструменты; `gateway` — открыть только `immich_tools_search` / `immich_tools_list` / `immich_tools_enable` и включать инструменты по запросу. |
 | `IMMICH_MCP_SKILLS` | нет | `1` | `0`/`false` полностью отключает расширение Skills over MCP (без объявления capability, методов `skills/*` и ресурсов `skill://`). |
 | `IMMICH_MCP_SKILLS_DIR` | нет | встроенный `skills/` | Каталог с папками навыков (`SKILL.md` и дополнительные файлы). Читается один раз при старте через расширение Skills из SDK; невалидные навыки пропускаются с предупреждением в логе. |
 | `IMMICH_MCP_TASKS` | нет | `1` | `0`/`false` полностью отключает расширение MCP Tasks (без объявления capability и дескрипторов задач; все инструменты выполняются синхронно). |
@@ -229,9 +230,13 @@ node dist/index.js
 
 ### Gateway-режим (ленивая загрузка инструментов)
 
-С `IMMICH_MCP_TOOL_MODE=gateway` сервер изначально открывает только два мета-инструмента вместо
+С `IMMICH_MCP_TOOL_MODE=gateway` сервер изначально открывает только три мета-инструмента вместо
 всех сгенерированных инструментов (плюс встроенные инструменты, ресурсы и промпты):
 
+- `immich_tools_search` — ищет доступные инструменты по ключевым словам (`query`, обязательный)
+  в имени инструмента, operation id, summary, теге, path и описании; необязательный `tag`
+  ограничивает поиск одной группой, а `limit` (по умолчанию 20, максимум 100) — числом
+  результатов.
 - `immich_tools_list` — возвращает группы и количество инструментов либо инструменты одной группы,
   если передан `tag`.
 - `immich_tools_enable` — включает подходящие инструменты через `tags?: string[]`,
@@ -401,7 +406,7 @@ MCP TypeScript SDK: `TasksExtension` + `InMemoryTaskStore` из
 | `immich_update_bulk_asset_metadata` | Массово обновляет метаданные ассетов. |
 
 Только сгенерированные инструменты могут поддерживать задачи; встроенный `immich_upload_authorize`
-и gateway-мета-инструменты (`immich_tools_list` / `immich_tools_enable`) — нет. Список можно
+и gateway-мета-инструменты (`immich_tools_search` / `immich_tools_list` / `immich_tools_enable`) — нет. Список можно
 переопределить через `IMMICH_MCP_TASKS_TOOLS` (имена инструментов через запятую) или полностью
 отключить расширение через `IMMICH_MCP_TASKS=0`/`false` (без объявления capability, без
 дескрипторов задач, все инструменты синхронные).
@@ -515,7 +520,7 @@ node dist/index.js --list-groups  # количество инструменто�
 
 Сгенерированных инструментов — **276**, плюс встроенные инструменты. Встроенные включают
 `immich_upload_authorize` в обоих режимах (кроме read-only) и мета-инструменты gateway
-`immich_tools_list` / `immich_tools_enable` при `IMMICH_MCP_TOOL_MODE=gateway`. Agent Skills — не
+`immich_tools_search` / `immich_tools_list` / `immich_tools_enable` при `IMMICH_MCP_TOOL_MODE=gateway`. Agent Skills — не
 инструменты: они отдаются как ресурсы `skill://` и через методы расширения Skills (см.
 [Skills over MCP](#skills-over-mcp-sep-2640)).
 
